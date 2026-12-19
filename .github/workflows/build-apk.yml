@@ -1,3 +1,4 @@
+
 name: Build AUREVAN Android APK
 
 on:
@@ -18,11 +19,22 @@ jobs:
         run: |
           mkdir -p source
           ZIP=$(find . -maxdepth 1 -iname "*.zip" | head -n 1)
-          test -n "$ZIP"
+
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: Project ZIP not found"
+            exit 1
+          fi
+
           unzip -q "$ZIP" -d source
+
           P=$(find source -name project.godot -printf '%h\n' | head -n 1)
-          test -n "$P"
-          echo "PROJECT_PATH=$P" >> "$GITHUB_ENV"
+
+          if [ -z "$P" ]; then
+            echo "ERROR: project.godot not found"
+            exit 1
+          fi
+
+          echo "Project found: $P"
 
       - name: Build APK
         run: |
@@ -31,25 +43,42 @@ jobs:
             barichello/godot-ci:4.3 \
             bash -lc '
               set -e
+
               P=$(find /project -name project.godot -printf "%h\n" | head -n 1)
-              mkdir -p "$P/build"
 
-              if [ -f /project/export_presets.cfg ]; then
-                cp /project/export_presets.cfg "$P/export_presets.cfg"
-              fi
-
-              if [ ! -f "$P/export_presets.cfg" ]; then
-                echo "ERROR: Android export preset is missing"
+              if [ -z "$P" ]; then
+                echo "ERROR: Godot project not found"
                 exit 1
               fi
 
+              echo "Project: $P"
+
+              mkdir -p "$P/build"
+
+              if [ ! -f "$P/export_presets.cfg" ]; then
+                if [ -f /project/export_presets.cfg ]; then
+                  cp /project/export_presets.cfg "$P/export_presets.cfg"
+                else
+                  echo "ERROR: Android export preset not found"
+                  exit 1
+                fi
+              fi
+
+              echo "Checking Godot project..."
               godot --headless --editor --path "$P" --quit
 
+              echo "Exporting Android APK..."
               godot --headless --path "$P" \
                 --export-debug Android "$P/build/AUREVAN.apk"
 
-              test -s "$P/build/AUREVAN.apk"
+              if [ ! -s "$P/build/AUREVAN.apk" ]; then
+                echo "ERROR: APK was not created"
+                exit 1
+              fi
+
               cp "$P/build/AUREVAN.apk" /project/AUREVAN.apk
+
+              echo "APK successfully created"
             '
 
       - name: Upload APK
