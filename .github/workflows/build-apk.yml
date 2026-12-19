@@ -1,3 +1,4 @@
+
 name: Build AUREVAN Android APK
 
 on:
@@ -11,26 +12,73 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout project
         uses: actions/checkout@v4
 
-      - name: Prepare project
-        run: |
-          mkdir source
-          unzip -q *.zip -d source
-          PROJECT=$(find source -name project.godot -printf '%h\n' | head -n 1)
-          echo "PROJECT=$PROJECT" >> $GITHUB_ENV
+      - name: Install Docker
+        run: docker --version
 
-      - name: Build APK
+      - name: Extract Godot project
+        run: |
+          mkdir -p source
+          ZIP=$(find . -maxdepth 1 -iname "*.zip" | head -n 1)
+
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: Project ZIP not found"
+            exit 1
+          fi
+
+          unzip -q "$ZIP" -d source
+
+          PROJECT=$(find source -name project.godot -printf '%h\n' | head -n 1)
+
+          if [ -z "$PROJECT" ]; then
+            echo "ERROR: project.godot not found"
+            exit 1
+          fi
+
+          echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
+
+      - name: Configure Android SDK and export
         run: |
           docker run --rm \
             -v "$PWD/source:/project" \
             barichello/godot-ci:4.3 \
             bash -lc '
-              yes | sdkmanager --licenses >/dev/null 2>&1 || true
-              sdkmanager "platforms;android-33" "build-tools;33.0.2"
+              set -e
+
+              echo "Checking Android SDK..."
+
+              SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/opt/android-sdk}}"
+
+              if [ ! -d "$SDK" ]; then
+                SDK="/root/android-sdk"
+              fi
+
+              mkdir -p "$SDK"
+
+              export ANDROID_HOME="$SDK"
+              export ANDROID_SDK_ROOT="$SDK"
+
+              SDKMANAGER=$(find / -name sdkmanager -type f 2>/dev/null | head -n 1)
+
+              if [ -z "$SDKMANAGER" ]; then
+                echo "ERROR: sdkmanager not found"
+                exit 1
+              fi
+
+              SDKBIN=$(dirname "$SDKMANAGER")
+
+              yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses || true
+
+              "$SDKMANAGER" --sdk_root="$SDK" \
+                "platform-tools" \
+                "platforms;android-34" \
+                "build-tools;34.0.0"
 
               P=$(find /project -name project.godot -printf "%h\n" | head -n 1)
+
+              mkdir -p "$P/build"
 
               cat > "$P/export_presets.cfg" <<EOF
           [preset.0]
@@ -38,8 +86,6 @@ jobs:
           platform="Android"
           runnable=true
           export_filter="all_resources"
-          include_filter=""
-          exclude_filter=""
           export_path="build/AUREVAN.apk"
 
           [preset.0.options]
@@ -47,19 +93,30 @@ jobs:
           package/name="AUREVAN Battle Royale"
           EOF
 
-              mkdir -p "$P/build"
+              export PATH="$SDKBIN:$PATH"
+
               godot --headless --editor --path "$P" --quit
-              godot --headless --path "$P" --export-debug Android "$P/build/AUREVAN.apk"
+
+              godot --headless --path "$P" \
+                --export-debug Android "$P/build/AUREVAN.apk"
+
+              test -s "$P/build/AUREVAN.apk"
             '
 
           mkdir -p output
+
           docker run --rm \
             -v "$PWD/source:/project" \
             barichello/godot-ci:4.3 \
-            bash -lc 'P=$(find /project -name project.godot -printf "%h\n" | head -n 1); test -f "$P/build/AUREVAN.apk"'
+            bash -lc '
+              P=$(find /project -name project.godot -printf "%h\n" | head -n 1)
+              cp "$P/build/AUREVAN.apk" /project/AUREVAN.apk
+            '
+
+          cp source/AUREVAN.apk output/AUREVAN.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: AUREVAN-APK
-          path: source/**/build/AUREVAN.apk
+          path: output/AUREVAN.apk
