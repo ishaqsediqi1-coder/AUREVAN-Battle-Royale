@@ -1,46 +1,99 @@
 
-name: AUREVAN Android SDK Check
+name: AUREVAN Android APK
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
 
 jobs:
-  check:
+  build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Download project
+      - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Prepare Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android Build Tools
+        run: |
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-33" \
+            "build-tools;33.0.2"
+
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls -la "$ANDROID_HOME/build-tools/"
 
       - name: Extract project
         run: |
           mkdir -p source
           ZIP=$(find . -maxdepth 1 -iname "*.zip" | head -n 1)
-          test -n "$ZIP"
+
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: ZIP not found"
+            exit 1
+          fi
+
           unzip -q "$ZIP" -d source
 
-      - name: Check Android SDK
+          P=$(find source -name project.godot -printf '%h\n' | head -n 1)
+
+          if [ -z "$P" ]; then
+            echo "ERROR: project.godot not found"
+            exit 1
+          fi
+
+          echo "PROJECT=$P" >> "$GITHUB_ENV"
+
+      - name: Build APK
         run: |
           docker run --rm \
             -v "$PWD/source:/project" \
+            -v "$ANDROID_HOME:/android-sdk" \
             barichello/godot-ci:4.3 \
             bash -lc '
-              echo "===== JAVA ====="
-              java -version
+              set -e
 
-              echo "===== SDK MANAGER ====="
-              find / -type f -name sdkmanager 2>/dev/null | head -n 5
+              export ANDROID_HOME=/android-sdk
+              export ANDROID_SDK_ROOT=/android-sdk
 
-              echo "===== ANDROID SDK ====="
-              echo "ANDROID_HOME=$ANDROID_HOME"
-              echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+              P=$(find /project -name project.godot -printf "%h\n" | head -n 1)
 
-              echo "===== BUILD TOOLS ====="
-              find / -type d -path "*/build-tools/*" 2>/dev/null | head -n 20
+              mkdir -p "$P/build"
 
-              echo "===== GODOT ====="
-              godot --version
+              printf "%s\n" \
+                "[gd_resource type=\"EditorSettings\" format=3]" \
+                "" \
+                "[resource]" \
+                "export/android/android_sdk_path = \"/android-sdk\"" \
+                "export/android/java_sdk_path = \"/usr/lib/jvm/java-17-openjdk-amd64\"" \
+                > /root/.config/godot/editor_settings-4.tres
 
-              echo "===== PROJECT ====="
-              find /project -name project.godot
+              if [ ! -f "$P/export_presets.cfg" ]; then
+                cp /project/export_presets.cfg "$P/export_presets.cfg"
+              fi
+
+              echo "Checking Android SDK..."
+              ls -la /android-sdk/build-tools/
+
+              godot --headless --editor --path "$P" --quit
+
+              echo "Exporting APK..."
+              godot --headless --path "$P" \
+                --export-debug Android "$P/build/AUREVAN.apk"
+
+              test -s "$P/build/AUREVAN.apk"
+
+              cp "$P/build/AUREVAN.apk" /project/AUREVAN.apk
             '
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AUREVAN-APK
+          path: source/AUREVAN.apk
+          if-no-files-found: error
