@@ -1,4 +1,3 @@
-
 name: Build AUREVAN Android APK
 
 on:
@@ -12,34 +11,35 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Get project files
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Build Android APK
+      - name: Prepare project
         run: |
-          ZIP=$(find . -maxdepth 1 -iname "*.zip" | head -n 1)
-          if [ -z "$ZIP" ]; then
-            echo "Project ZIP not found"
-            exit 1
-          fi
-
           mkdir source
-          unzip -q "$ZIP" -d source
-
+          unzip -q *.zip -d source
           PROJECT=$(find source -name project.godot -printf '%h\n' | head -n 1)
-          if [ -z "$PROJECT" ]; then
-            echo "Godot project not found"
-            exit 1
-          fi
+          echo "PROJECT=$PROJECT" >> $GITHUB_ENV
 
-          mkdir -p "$PROJECT/build"
+      - name: Build APK
+        run: |
+          docker run --rm \
+            -v "$PWD/source:/project" \
+            barichello/godot-ci:4.3 \
+            bash -lc '
+              yes | sdkmanager --licenses >/dev/null 2>&1 || true
+              sdkmanager "platforms;android-33" "build-tools;33.0.2"
 
-          cat > "$PROJECT/export_presets.cfg" <<'EOF'
+              P=$(find /project -name project.godot -printf "%h\n" | head -n 1)
+
+              cat > "$P/export_presets.cfg" <<EOF
           [preset.0]
           name="Android"
           platform="Android"
           runnable=true
           export_filter="all_resources"
+          include_filter=""
+          exclude_filter=""
           export_path="build/AUREVAN.apk"
 
           [preset.0.options]
@@ -47,20 +47,19 @@ jobs:
           package/name="AUREVAN Battle Royale"
           EOF
 
-          docker run --rm \
-            -v "$PWD/source:/project" \
-            barichello/godot-ci:4.3 \
-            bash -lc '
-              P=$(find /project -name project.godot -printf "%h\n" | head -n 1)
+              mkdir -p "$P/build"
               godot --headless --editor --path "$P" --quit
               godot --headless --path "$P" --export-debug Android "$P/build/AUREVAN.apk"
             '
 
           mkdir -p output
-          cp "$PROJECT/build/AUREVAN.apk" output/
+          docker run --rm \
+            -v "$PWD/source:/project" \
+            barichello/godot-ci:4.3 \
+            bash -lc 'P=$(find /project -name project.godot -printf "%h\n" | head -n 1); test -f "$P/build/AUREVAN.apk"'
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: AUREVAN-APK
-          path: output/AUREVAN.apk
+          path: source/**/build/AUREVAN.apk
