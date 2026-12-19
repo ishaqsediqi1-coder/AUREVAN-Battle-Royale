@@ -1,14 +1,12 @@
 
-name: Build AUREVAN Android APK
+
+name: AUREVAN Android SDK Check
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
 
 jobs:
-  build:
+  check:
     runs-on: ubuntu-latest
 
     steps:
@@ -19,109 +17,31 @@ jobs:
         run: |
           mkdir -p source
           ZIP=$(find . -maxdepth 1 -iname "*.zip" | head -n 1)
-
-          if [ -z "$ZIP" ]; then
-            echo "ERROR: Project ZIP not found"
-            exit 1
-          fi
-
+          test -n "$ZIP"
           unzip -q "$ZIP" -d source
 
-          P=$(find source -name project.godot -printf '%h\n' | head -n 1)
-
-          if [ -z "$P" ]; then
-            echo "ERROR: project.godot not found"
-            exit 1
-          fi
-
-          echo "Project found: $P"
-
-      - name: Install Android tools and build APK
+      - name: Check Android SDK
         run: |
           docker run --rm \
             -v "$PWD/source:/project" \
             barichello/godot-ci:4.3 \
             bash -lc '
-              set -e
+              echo "===== JAVA ====="
+              java -version
 
-              echo "Finding Android SDK..."
+              echo "===== SDK MANAGER ====="
+              find / -type f -name sdkmanager 2>/dev/null | head -n 5
 
-              SDKMANAGER=$(find / -type f -name sdkmanager 2>/dev/null | head -n 1)
+              echo "===== ANDROID SDK ====="
+              echo "ANDROID_HOME=$ANDROID_HOME"
+              echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
 
-              if [ -z "$SDKMANAGER" ]; then
-                echo "ERROR: sdkmanager not found"
-                exit 1
-              fi
+              echo "===== BUILD TOOLS ====="
+              find / -type d -path "*/build-tools/*" 2>/dev/null | head -n 20
 
-              SDK_DIR=$(dirname "$SDKMANAGER")
+              echo "===== GODOT ====="
+              godot --version
 
-              if [ -n "$ANDROID_SDK_ROOT" ]; then
-                SDK_ROOT="$ANDROID_SDK_ROOT"
-              elif [ -n "$ANDROID_HOME" ]; then
-                SDK_ROOT="$ANDROID_HOME"
-              elif [[ "$SDK_DIR" == */cmdline-tools/*/bin ]]; then
-                SDK_ROOT="${SDK_DIR%%/cmdline-tools/*}"
-              else
-                echo "ERROR: Cannot determine Android SDK path"
-                exit 1
-              fi
-
-              export ANDROID_HOME="$SDK_ROOT"
-              export ANDROID_SDK_ROOT="$SDK_ROOT"
-
-              echo "Android SDK: $SDK_ROOT"
-
-              yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses || true
-
-              "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
-                "platform-tools" \
-                "platforms;android-33" \
-                "build-tools;33.0.2"
-
-              JAVA_BIN=$(readlink -f "$(which java)")
-              JAVA_HOME=$(dirname "$(dirname "$JAVA_BIN")")
-
-              mkdir -p /root/.config/godot
-
-              printf "%s\n" \
-                "[gd_resource type=\"EditorSettings\" format=3]" \
-                "" \
-                "[resource]" \
-                "export/android/android_sdk_path = \"$SDK_ROOT\"" \
-                "export/android/java_sdk_path = \"$JAVA_HOME\"" \
-                > /root/.config/godot/editor_settings-4.tres
-
-              P=$(find /project -name project.godot -printf "%h\n" | head -n 1)
-
-              if [ -z "$P" ]; then
-                echo "ERROR: Godot project not found"
-                exit 1
-              fi
-
-              if [ ! -f "$P/export_presets.cfg" ]; then
-                cp /project/export_presets.cfg "$P/export_presets.cfg"
-              fi
-
-              mkdir -p "$P/build"
-
-              echo "Checking Godot project..."
-              godot --headless --editor --path "$P" --quit
-
-              echo "Building Android APK..."
-
-              godot --headless --path "$P" \
-                --export-debug Android "$P/build/AUREVAN.apk"
-
-              test -s "$P/build/AUREVAN.apk"
-
-              cp "$P/build/AUREVAN.apk" /project/AUREVAN.apk
-
-              echo "SUCCESS: APK created"
+              echo "===== PROJECT ====="
+              find /project -name project.godot
             '
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: AUREVAN-APK
-          path: source/AUREVAN.apk
-          if-no-files-found: error
