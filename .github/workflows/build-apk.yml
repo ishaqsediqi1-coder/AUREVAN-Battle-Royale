@@ -15,9 +15,10 @@ jobs:
       - name: Checkout project
         uses: actions/checkout@v4
 
-      - name: Find and extract project ZIP
+      - name: Extract Godot project
         run: |
           mkdir -p source
+
           ZIP=$(find . -maxdepth 1 -iname "*.zip" | head -n 1)
 
           if [ -z "$ZIP" ]; then
@@ -34,15 +35,43 @@ jobs:
             exit 1
           fi
 
-          echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
-
-      - name: Export Android APK
+      - name: Install Android SDK and export APK
         run: |
           docker run --rm \
             -v "$PWD/source:/project" \
             barichello/godot-ci:4.3 \
             bash -lc '
               set -e
+
+              export ANDROID_HOME=/root/android-sdk
+              export ANDROID_SDK_ROOT=/root/android-sdk
+
+              SDKMANAGER=$(find / -name sdkmanager -type f 2>/dev/null | head -n 1)
+
+              if [ -z "$SDKMANAGER" ]; then
+                echo "ERROR: sdkmanager not found"
+                exit 1
+              fi
+
+              yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
+
+              "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+                "platform-tools" \
+                "platforms;android-33" \
+                "build-tools;33.0.2"
+
+              JAVA_BIN=$(readlink -f "$(which java)")
+              JAVA_HOME=$(dirname "$(dirname "$JAVA_BIN")")
+
+              mkdir -p /root/.config/godot
+
+              cat > /root/.config/godot/editor_settings-4.tres <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "/root/android-sdk"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
 
               P=$(find /project -name project.godot -printf "%h\n" | head -n 1)
 
