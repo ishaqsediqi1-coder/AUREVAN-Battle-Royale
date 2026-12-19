@@ -15,26 +15,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Prepare Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android Build Tools
-        run: |
-          sdkmanager --install \
-            "platform-tools" \
-            "platforms;android-33" \
-            "build-tools;33.0.2"
-
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          ls -la "$ANDROID_HOME/build-tools/"
-
       - name: Extract project
         run: |
           mkdir -p source
           ZIP=$(find . -maxdepth 1 -iname "*.zip" | head -n 1)
 
           if [ -z "$ZIP" ]; then
-            echo "ERROR: ZIP not found"
+            echo "ERROR: Project ZIP not found"
             exit 1
           fi
 
@@ -47,39 +34,69 @@ jobs:
             exit 1
           fi
 
-          echo "PROJECT=$P" >> "$GITHUB_ENV"
+          echo "Project found: $P"
 
-      - name: Build APK
+      - name: Install SDK and build APK
         run: |
           docker run --rm \
             -v "$PWD/source:/project" \
-            -v "$ANDROID_HOME:/android-sdk" \
             barichello/godot-ci:4.3 \
             bash -lc '
               set -e
 
-              export ANDROID_HOME=/android-sdk
-              export ANDROID_SDK_ROOT=/android-sdk
+              echo "Finding SDK manager..."
+
+              SDKMANAGER=$(find / -type f -name sdkmanager 2>/dev/null | head -n 1)
+
+              if [ -z "$SDKMANAGER" ]; then
+                echo "ERROR: sdkmanager not found"
+                exit 1
+              fi
+
+              SDK_DIR=$(dirname "$SDKMANAGER")
+              SDK_ROOT="${SDK_DIR%%/cmdline-tools/*}"
+
+              export ANDROID_HOME="$SDK_ROOT"
+              export ANDROID_SDK_ROOT="$SDK_ROOT"
+
+              echo "SDK ROOT: $SDK_ROOT"
+
+              yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses || true
+
+              "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+                "platform-tools" \
+                "platforms;android-33" \
+                "build-tools;33.0.2"
+
+              echo "Checking installed tools..."
+              ls -la "$SDK_ROOT/build-tools/"
 
               P=$(find /project -name project.godot -printf "%h\n" | head -n 1)
 
-              mkdir -p "$P/build"
-
-              printf "%s\n" \
-                "[gd_resource type=\"EditorSettings\" format=3]" \
-                "" \
-                "[resource]" \
-                "export/android/android_sdk_path = \"/android-sdk\"" \
-                "export/android/java_sdk_path = \"/usr/lib/jvm/java-17-openjdk-amd64\"" \
-                > /root/.config/godot/editor_settings-4.tres
+              if [ -z "$P" ]; then
+                echo "ERROR: project.godot not found"
+                exit 1
+              fi
 
               if [ ! -f "$P/export_presets.cfg" ]; then
                 cp /project/export_presets.cfg "$P/export_presets.cfg"
               fi
 
-              echo "Checking Android SDK..."
-              ls -la /android-sdk/build-tools/
+              mkdir -p "$P/build"
+              mkdir -p /root/.config/godot
 
+              JAVA_BIN=$(readlink -f "$(which java)")
+              JAVA_HOME=$(dirname "$(dirname "$JAVA_BIN")")
+
+              printf "%s\n" \
+                "[gd_resource type=\"EditorSettings\" format=3]" \
+                "" \
+                "[resource]" \
+                "export/android/android_sdk_path = \"$SDK_ROOT\"" \
+                "export/android/java_sdk_path = \"$JAVA_HOME\"" \
+                > /root/.config/godot/editor_settings-4.tres
+
+              echo "Checking Godot..."
               godot --headless --editor --path "$P" --quit
 
               echo "Exporting APK..."
@@ -89,6 +106,8 @@ jobs:
               test -s "$P/build/AUREVAN.apk"
 
               cp "$P/build/AUREVAN.apk" /project/AUREVAN.apk
+
+              echo "APK CREATED SUCCESSFULLY"
             '
 
       - name: Upload APK
