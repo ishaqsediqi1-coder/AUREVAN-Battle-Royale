@@ -1,1 +1,66 @@
 
+name: Build AUREVAN Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Get project files
+        uses: actions/checkout@v4
+
+      - name: Build Android APK
+        run: |
+          ZIP=$(find . -maxdepth 1 -iname "*.zip" | head -n 1)
+          if [ -z "$ZIP" ]; then
+            echo "Project ZIP not found"
+            exit 1
+          fi
+
+          mkdir source
+          unzip -q "$ZIP" -d source
+
+          PROJECT=$(find source -name project.godot -printf '%h\n' | head -n 1)
+          if [ -z "$PROJECT" ]; then
+            echo "Godot project not found"
+            exit 1
+          fi
+
+          mkdir -p "$PROJECT/build"
+
+          cat > "$PROJECT/export_presets.cfg" <<'EOF'
+          [preset.0]
+          name="Android"
+          platform="Android"
+          runnable=true
+          export_filter="all_resources"
+          export_path="build/AUREVAN.apk"
+
+          [preset.0.options]
+          package/unique_name="com.aurevan.battleroyale"
+          package/name="AUREVAN Battle Royale"
+          EOF
+
+          docker run --rm \
+            -v "$PWD/source:/project" \
+            barichello/godot-ci:4.3 \
+            bash -lc '
+              P=$(find /project -name project.godot -printf "%h\n" | head -n 1)
+              godot --headless --editor --path "$P" --quit
+              godot --headless --path "$P" --export-debug Android "$P/build/AUREVAN.apk"
+            '
+
+          mkdir -p output
+          cp "$PROJECT/build/AUREVAN.apk" output/
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AUREVAN-APK
+          path: output/AUREVAN.apk
